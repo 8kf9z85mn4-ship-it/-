@@ -1,0 +1,284 @@
+import { useState, useEffect } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
+import { Player, Match, LeagueState } from "@/types/league";
+import {
+  initializePlayers,
+  generateMatches,
+  updateStandings,
+  sortPlayers,
+} from "@/utils/leagueLogic";
+import StandingsTable from "@/components/StandingsTable";
+import MatchSchedule from "@/components/MatchSchedule";
+import MatchResultDialog from "@/components/MatchResultDialog";
+import Statistics from "@/components/Statistics";
+import { Button } from "@/components/ui/button";
+import { RotateCcw, Gamepad2 } from "lucide-react";
+import { toast } from "sonner";
+
+const League = () => {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const playerNames = location.state?.playerNames as string[] | undefined;
+
+  const [players, setPlayers] = useState<Player[]>([]);
+  const [matches, setMatches] = useState<Match[]>([]);
+  const [selectedMatch, setSelectedMatch] = useState<Match | null>(null);
+  const [dialogOpen, setDialogOpen] = useState(false);
+
+  useEffect(() => {
+    if (!playerNames || playerNames.length < 2) {
+      navigate("/");
+      return;
+    }
+
+    // Initialize league
+    const initialPlayers = initializePlayers(playerNames);
+    const initialMatches = generateMatches(playerNames);
+
+    setPlayers(initialPlayers);
+    setMatches(initialMatches);
+
+    // Load from localStorage if exists
+    const savedData = localStorage.getItem("leagueState");
+    if (savedData) {
+      try {
+        const parsed: LeagueState = JSON.parse(savedData);
+        // Verify it's for the same players
+        if (
+          parsed.players.length === playerNames.length &&
+          parsed.players.every((p) => playerNames.includes(p.id))
+        ) {
+          setPlayers(parsed.players);
+          setMatches(parsed.matches);
+          toast.success("تم استرجاع الدوري المحفوظ");
+        }
+      } catch (e) {
+        console.error("Failed to load saved state", e);
+      }
+    }
+  }, [playerNames, navigate]);
+
+  useEffect(() => {
+    // Save to localStorage whenever state changes
+    if (players.length > 0 && matches.length > 0) {
+      const state: LeagueState = {
+        players,
+        matches,
+        currentRound: 1,
+      };
+      localStorage.setItem("leagueState", JSON.stringify(state));
+    }
+  }, [players, matches]);
+
+  const handleMatchClick = (match: Match) => {
+    setSelectedMatch(match);
+    setDialogOpen(true);
+  };
+
+  const handleSaveResult = (matchId: string, homeScore: number, awayScore: number) => {
+    const matchIndex = matches.findIndex((m) => m.id === matchId);
+    if (matchIndex === -1) return;
+
+    const match = matches[matchIndex];
+    const wasPlayed = match.played;
+
+    // If match was already played, we need to revert the old result first
+    let updatedPlayers = [...players];
+    if (wasPlayed) {
+      // Revert old result
+      updatedPlayers = updatedPlayers.map((player) => {
+        if (player.id === match.homePlayer) {
+          const oldWon = match.homeScore! > match.awayScore!;
+          const oldDrawn = match.homeScore === match.awayScore;
+          const oldLost = match.homeScore! < match.awayScore!;
+
+          return {
+            ...player,
+            played: player.played - 1,
+            won: player.won - (oldWon ? 1 : 0),
+            drawn: player.drawn - (oldDrawn ? 1 : 0),
+            lost: player.lost - (oldLost ? 1 : 0),
+            goalsFor: player.goalsFor - match.homeScore!,
+            goalsAgainst: player.goalsAgainst - match.awayScore!,
+            goalDifference:
+              player.goalDifference - (match.homeScore! - match.awayScore!),
+            points: player.points - (oldWon ? 3 : oldDrawn ? 1 : 0),
+          };
+        }
+
+        if (player.id === match.awayPlayer) {
+          const oldWon = match.awayScore! > match.homeScore!;
+          const oldDrawn = match.homeScore === match.awayScore;
+          const oldLost = match.awayScore! < match.homeScore!;
+
+          return {
+            ...player,
+            played: player.played - 1,
+            won: player.won - (oldWon ? 1 : 0),
+            drawn: player.drawn - (oldDrawn ? 1 : 0),
+            lost: player.lost - (oldLost ? 1 : 0),
+            goalsFor: player.goalsFor - match.awayScore!,
+            goalsAgainst: player.goalsAgainst - match.homeScore!,
+            goalDifference:
+              player.goalDifference - (match.awayScore! - match.homeScore!),
+            points: player.points - (oldWon ? 3 : oldDrawn ? 1 : 0),
+          };
+        }
+
+        return player;
+      });
+    }
+
+    // Update match
+    const updatedMatch = {
+      ...match,
+      homeScore,
+      awayScore,
+      played: true,
+    };
+
+    const newMatches = [...matches];
+    newMatches[matchIndex] = updatedMatch;
+
+    // Apply new result
+    const finalPlayers = updateStandings(updatedPlayers, updatedMatch);
+    const sortedPlayers = sortPlayers(finalPlayers, newMatches);
+
+    setPlayers(sortedPlayers);
+    setMatches(newMatches);
+  };
+
+  const handleDeleteResult = (matchId: string) => {
+    const matchIndex = matches.findIndex((m) => m.id === matchId);
+    if (matchIndex === -1) return;
+
+    const match = matches[matchIndex];
+    if (!match.played) return;
+
+    // Revert the result
+    const updatedPlayers = players.map((player) => {
+      if (player.id === match.homePlayer) {
+        const oldWon = match.homeScore! > match.awayScore!;
+        const oldDrawn = match.homeScore === match.awayScore;
+        const oldLost = match.homeScore! < match.awayScore!;
+
+        return {
+          ...player,
+          played: player.played - 1,
+          won: player.won - (oldWon ? 1 : 0),
+          drawn: player.drawn - (oldDrawn ? 1 : 0),
+          lost: player.lost - (oldLost ? 1 : 0),
+          goalsFor: player.goalsFor - match.homeScore!,
+          goalsAgainst: player.goalsAgainst - match.awayScore!,
+          goalDifference:
+            player.goalDifference - (match.homeScore! - match.awayScore!),
+          points: player.points - (oldWon ? 3 : oldDrawn ? 1 : 0),
+        };
+      }
+
+      if (player.id === match.awayPlayer) {
+        const oldWon = match.awayScore! > match.homeScore!;
+        const oldDrawn = match.homeScore === match.awayScore;
+        const oldLost = match.awayScore! < match.homeScore!;
+
+        return {
+          ...player,
+          played: player.played - 1,
+          won: player.won - (oldWon ? 1 : 0),
+          drawn: player.drawn - (oldDrawn ? 1 : 0),
+          lost: player.lost - (oldLost ? 1 : 0),
+          goalsFor: player.goalsFor - match.awayScore!,
+          goalsAgainst: player.goalsAgainst - match.homeScore!,
+          goalDifference:
+            player.goalDifference - (match.awayScore! - match.homeScore!),
+          points: player.points - (oldWon ? 3 : oldDrawn ? 1 : 0),
+        };
+      }
+
+      return player;
+    });
+
+    const updatedMatch = {
+      ...match,
+      homeScore: undefined,
+      awayScore: undefined,
+      played: false,
+    };
+
+    const newMatches = [...matches];
+    newMatches[matchIndex] = updatedMatch;
+
+    const sortedPlayers = sortPlayers(updatedPlayers, newMatches);
+
+    setPlayers(sortedPlayers);
+    setMatches(newMatches);
+  };
+
+  const handleReset = () => {
+    if (confirm("هل أنت متأكد من إعادة تعيين الدوري؟ سيتم حذف جميع النتائج.")) {
+      localStorage.removeItem("leagueState");
+      navigate("/");
+    }
+  };
+
+  if (!playerNames) return null;
+
+  return (
+    <div className="min-h-screen bg-background p-4 md:p-8 relative overflow-hidden">
+      {/* Animated background */}
+      <div className="absolute inset-0 overflow-hidden pointer-events-none">
+        <div className="absolute top-1/4 left-1/4 w-96 h-96 bg-primary/5 rounded-full blur-3xl animate-pulse" />
+        <div className="absolute bottom-1/4 right-1/4 w-96 h-96 bg-accent/5 rounded-full blur-3xl animate-pulse" style={{ animationDelay: "1s" }} />
+      </div>
+
+      <div className="max-w-7xl mx-auto space-y-6 relative z-10">
+        {/* Header */}
+        <div className="flex items-center justify-between flex-wrap gap-4">
+          <div className="flex items-center gap-3">
+            <div className="p-3 bg-gradient-primary rounded-xl">
+              <Gamepad2 className="h-8 w-8 text-primary-foreground" />
+            </div>
+            <div>
+              <h1 className="text-3xl md:text-4xl font-bold glow-text">دوري أبطال بلايستيشن عين شمس</h1>
+              <p className="text-muted-foreground">متابعة المباريات والنتائج</p>
+            </div>
+          </div>
+
+          <Button
+            onClick={handleReset}
+            variant="outline"
+            className="border-destructive/30 hover:border-destructive hover:bg-destructive/10"
+          >
+            <RotateCcw className="ml-2 h-4 w-4" />
+            إعادة تعيين
+          </Button>
+        </div>
+
+        {/* Main Content */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          {/* Left Column */}
+          <div className="space-y-6">
+            <StandingsTable players={players} />
+            <Statistics players={players} />
+          </div>
+
+          {/* Right Column */}
+          <div>
+            <MatchSchedule matches={matches} onMatchClick={handleMatchClick} />
+          </div>
+        </div>
+      </div>
+
+      {/* Match Result Dialog */}
+      <MatchResultDialog
+        match={selectedMatch}
+        open={dialogOpen}
+        onClose={() => setDialogOpen(false)}
+        onSave={handleSaveResult}
+        onDelete={handleDeleteResult}
+      />
+    </div>
+  );
+};
+
+export default League;
